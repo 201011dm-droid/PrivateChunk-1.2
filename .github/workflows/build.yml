@@ -1,0 +1,62 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find and unpack source zip
+        id: z
+        run: |
+          ZIP=$(ls *.zip 2>/dev/null | head -n 1 || true)
+          if [ -z "$ZIP" ]; then
+            echo "No zip in repository, nothing to build"
+            echo "found=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Using $ZIP"
+          mkdir src_unpacked
+          unzip -q "$ZIP" -d src_unpacked
+          GR=$(find src_unpacked -name build.gradle | head -n 1)
+          echo "PROJECT_DIR=$(dirname "$GR")" >> "$GITHUB_ENV"
+          echo "found=yes" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        if: steps.z.outputs.found == 'yes'
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.z.outputs.found == 'yes'
+        with:
+          gradle-version: 8.10.2
+
+      - name: Build
+        if: steps.z.outputs.found == 'yes'
+        run: |
+          cd "$PROJECT_DIR"
+          gradle build --stacktrace
+
+      - name: Upload artifact
+        if: steps.z.outputs.found == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunkclaim
+          path: ${{ env.PROJECT_DIR }}/build/libs/*.jar
+
+      - name: Publish jar as release
+        if: steps.z.outputs.found == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          JAR=$(ls "$PROJECT_DIR"/build/libs/*.jar | head -n 1)
+          gh release create "build-${{ github.run_number }}" "$JAR" \
+            --repo "${{ github.repository }}" \
+            --title "Chunk Claim build ${{ github.run_number }}" \
+            --notes "Automatic build"
